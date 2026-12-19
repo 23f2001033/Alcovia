@@ -12,7 +12,7 @@ from datetime import date
 from typing import Callable
 
 from . import access, faq, rules
-from .errors import ToolError
+from .errors import ToolError, quote
 from .store import Store, format_datetime, parse_datetime
 
 ERRORS_NOTE = (
@@ -21,7 +21,8 @@ ERRORS_NOTE = (
     " message says which. needs_clarification = ask the user the question in the message, then call again."
 )
 
-STUDENT_ID = {"type": "string", "description": "Student ID such as 'ST001', from list_students. Not a name."}
+STUDENT_ID = {"type": "string", "maxLength": 20, "description": "Student ID such as 'ST001', from list_students. Not a name."}
+DEFAULT_MAX_LENGTH = 200  # for any field without its own limit
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,7 @@ def validate(tool: Tool, args) -> dict:
     if unknown:
         # Ignoring an argument would silently answer a different question.
         allowed = ", ".join(tool.properties) or "none"
-        raise ToolError("invalid_request", f"Unknown argument(s) for {tool.name}: {', '.join(unknown)}. Allowed: {allowed}.")
+        raise ToolError("invalid_request", f"Unknown argument(s) for {tool.name}: {quote(', '.join(unknown))}. Allowed: {allowed}.")
     clean = {}
     for name, spec in tool.properties.items():
         value = args.get(name)
@@ -58,8 +59,9 @@ def validate(tool: Tool, args) -> dict:
             raise ToolError("invalid_request", f"'{name}' must not be empty." + ("" if name in tool.required else " Leave it out instead."))
         if "enum" in spec and value not in spec["enum"]:
             raise ToolError("invalid_request", f"'{name}' must be one of: {', '.join(spec['enum'])}.")
-        if len(value) > spec.get("maxLength", 10_000):
-            raise ToolError("invalid_request", f"'{name}' is longer than {spec['maxLength']} characters.")
+        limit = spec.get("maxLength", DEFAULT_MAX_LENGTH)
+        if len(value) > limit:
+            raise ToolError("invalid_request", f"'{name}' is longer than {limit} characters.")
         clean[name] = value
     return clean
 
@@ -232,8 +234,8 @@ TOOLS = {t.name: t for t in [
         " guessing how the student is doing.",
         {
             "student_id": STUDENT_ID,
-            "from": {"type": "string", "format": "date", "description": "Optional. First date to include, YYYY-MM-DD."},
-            "to": {"type": "string", "format": "date", "description": "Optional. Last date to include, YYYY-MM-DD."},
+            "from": {"type": "string", "format": "date", "maxLength": 10, "description": "Optional. First date to include, YYYY-MM-DD."},
+            "to": {"type": "string", "format": "date", "maxLength": 10, "description": "Optional. Last date to include, YYYY-MM-DD."},
         },
         ("student_id",), get_progress,
     ),
@@ -258,8 +260,8 @@ TOOLS = {t.name: t for t in [
         " student per calendar month. Returns the updated session. On invalid_request the message names the"
         " broken rule: do not retry the same time; offer another time or use escalate_to_coach.",
         {
-            "session_id": {"type": "string", "description": "Session ID such as 'S001', from list_sessions."},
-            "new_datetime": {"type": "string", "format": "date-time", "description": "New start, ISO 8601 with date and time, such as '2026-12-28T17:30:00+05:30'. Without an offset it is read as IST."},
+            "session_id": {"type": "string", "maxLength": 20, "description": "Session ID such as 'S001', from list_sessions."},
+            "new_datetime": {"type": "string", "format": "date-time", "maxLength": 40, "description": "New start, ISO 8601 with date and time, such as '2026-12-28T17:30:00+05:30'. Without an offset it is read as IST."},
         },
         ("session_id", "new_datetime"), reschedule_session,
     ),
@@ -291,6 +293,9 @@ TOOLS = {t.name: t for t in [
 ]}
 
 
+ACTION_TOOLS = {"reschedule_session", "escalate_to_coach", "log_feedback"}
+
+
 def catalogue() -> list[dict]:
     return [
         {
@@ -307,7 +312,7 @@ def call(store: Store, name: str, body) -> dict:
     try:
         tool = TOOLS.get(name)
         if tool is None:
-            raise ToolError("not_found", f"There is no tool '{name}'. Available: {', '.join(TOOLS)}.")
+            raise ToolError("not_found", f"There is no tool '{quote(name)}'. Available: {', '.join(TOOLS)}.")
         if not isinstance(body, dict):
             raise ToolError("invalid_request", "The body must be a JSON object with caller_id, role and args.")
         with store.lock:  # check, change and log happen as one step
@@ -318,4 +323,7 @@ def call(store: Store, name: str, body) -> dict:
                 access.resolve_student(store, caller, None)  # missing: raises needs_clarification or invalid_request
             return {"ok": True, "data": tool.handler(store, caller, validate(tool, args))}
     except ToolError as e:
+        if (name in ACTION_TOOLS or e.code == "forbidden") and isinstance(body, dict):
+            with store.lock:
+                store.record_refusal(name, body, e.code, e.message)
         return {"ok": False, "error": {"code": e.code, "message": e.message}}

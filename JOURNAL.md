@@ -43,3 +43,27 @@ Each bug I hit while building: what I saw, why it happened, what I changed, what
 - **Fix:** an exact check (`None` or a blank string).
 - **Lesson:** truthiness checks blur "absent" and "wrong type".
 - **Test:** `test_wrong_argument_type_is_invalid_request`.
+
+### 8. Unknown words weighed more than any real one
+- **Symptom:** of 36 FAQ questions worded in new ways, 13 failed. "No show policy" returned the *refund* policy.
+- **Cause:** a word no entry uses got the highest weight, so one stray word ("options", "information") outweighed the real topic. Phrases ("no show", "new year") were split into meaningless halves, and "policy" counted as a topic word, so it matched "What is the refund policy?".
+- **Fix:** unknown words get a low fixed weight, phrases are mapped before splitting, and filler and time words are dropped. Now 51 of 52 put the right entry first, and all 15 off-topic questions return nothing.
+- **Lesson:** a test set written in the FAQ's own words proves nothing about real users.
+
+### 9. The fix for #8 brought back a false hit
+- **Symptom:** "is the coach married" returned "How do I contact my coach?".
+- **Cause:** I first set the unknown-word weight (1.0) below a common word like "coach" (~1.3), so "married" counted for less than "coach".
+- **Fix:** 1.5, between common and rare words.
+- **Lesson:** keep the negative examples in the same run as the positive ones. Tuning for recall alone is how wrong answers get in.
+
+### 10. A 10,001-character ID crashed the server
+- **Symptom:** an HTTP 500 instead of `invalid_request`.
+- **Cause:** the length check fell back to 10,000 for fields without a `maxLength`, but its error message read `spec['maxLength']`, giving a `KeyError`. The fuzz test missed it because its long string was exactly 10,000 characters, one short of the trigger.
+- **Fix:** every field has an explicit limit (an ID needs 20 characters), and the message uses whichever limit applied. The fuzz pool now includes a value one past the boundary.
+- **Lesson:** test data needs boundary values too. A fallback path that is never taken is untested code.
+
+### 11. The fuzz test flagged an echo, and found the real issue behind it
+- **Symptom:** the leak scan failed because an error message contained "internal_note".
+- **Cause:** the message repeated the caller's own unknown argument, `include_internal_notes`. That is not a leak, so the scan was wrong to treat field *names* as secret text. But it exposed a real gap: raw input was echoed without a limit, so a 10 KB string or a planted instruction would come straight back into the model's context.
+- **Fix:** field names are now checked as keys in returned data, and secret values are checked anywhere in the text. All echoed input goes through `errors.quote()`, which cuts it to 60 characters.
+- **Lesson:** a false alarm still deserves a "why"; this one led to a real fix.

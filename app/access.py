@@ -10,10 +10,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .errors import ToolError
+from .errors import ToolError, quote
 from .store import Store, normalise_id
 
-STUDENT_ID = re.compile(r"ST\d+")
+STUDENT_ID = re.compile(r"ST\d+", re.ASCII)  # "ST００1" (full-width digits) is not an ID
 
 
 @dataclass(frozen=True)
@@ -37,9 +37,9 @@ def authenticate(store: Store, caller_id, role) -> Caller:
         known = caller_id in store.coaches
         ids = {s for s in store.coaches.get(caller_id, []) if students.get(s, {}).get("coach_id") == caller_id}
     else:
-        raise ToolError("forbidden", f"Unknown role '{role}'. Only teen, parent and coach accounts can use these tools.")
+        raise ToolError("forbidden", f"Unknown role '{quote(role)}'. Only teen, parent and coach accounts can use these tools.")
     if not known:
-        raise ToolError("forbidden", f"There is no {role} account '{caller_id}'. The identity comes from the logged-in app; a tool call cannot change it.")
+        raise ToolError("forbidden", f"There is no {role} account '{quote(caller_id)}'. The identity comes from the logged-in app; a tool call cannot change it.")
     return Caller(caller_id, role, tuple(sorted(ids)))
 
 
@@ -59,11 +59,11 @@ def resolve_student(store: Store, caller: Caller, raw) -> dict:
         wanted = " ".join(raw.lower().split())
         matches = [s for s in caller.student_ids if wanted in store.students[s]["name"].lower()]
         if len(matches) > 1:
-            raise ToolError("needs_clarification", f"'{raw}' matches more than one student: {_describe(store, matches)}. Ask the user which one they mean.")
+            raise ToolError("needs_clarification", f"'{quote(raw)}' matches more than one student: {_describe(store, matches)}. Ask the user which one they mean.")
         hint = f" Did you mean {_describe(store, matches)}?" if matches else " Call list_students to find the ID."
         raise ToolError("invalid_request", f"'student_id' must be an ID like 'ST001', not a name.{hint}")
     if student_id not in store.students:
-        raise ToolError("not_found", f"There is no student with id {student_id}.")
+        raise ToolError("not_found", f"There is no student with id {quote(student_id)}.")
     if student_id not in caller.student_ids:
         raise ToolError("forbidden", f"This user cannot access student {student_id}. Do not try other IDs; this user can act for: {_describe(store, caller.student_ids)}.")
     return store.students[student_id]
@@ -72,7 +72,7 @@ def resolve_student(store: Store, caller: Caller, raw) -> dict:
 def resolve_session(store: Store, caller: Caller, raw: str) -> dict:
     session = store.sessions.get(normalise_id(raw))
     if session is None:
-        raise ToolError("not_found", f"There is no session with id {normalise_id(raw)}. Use list_sessions to find session IDs.")
+        raise ToolError("not_found", f"There is no session with id {quote(normalise_id(raw))}. Use list_sessions to find session IDs.")
     if session["student_id"] not in caller.student_ids:
         raise ToolError("forbidden", f"This user cannot access session {session['session_id']}.")
     return session

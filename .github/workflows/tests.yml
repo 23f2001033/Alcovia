@@ -1,0 +1,19 @@
+name: tests
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+      - name: Start the service with the documented command and call it
+        run: |
+          python -m app &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/tools >/dev/null && break; sleep 0.5; done
+          curl -sf -X POST http://127.0.0.1:8000/tools/list_students \
+            -H 'content-type: application/json' \
+            -d '{"caller_id":"P001","role":"parent","args":{}}' | grep -q '"ok":true'

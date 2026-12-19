@@ -58,6 +58,9 @@ class Store:
     def __init__(self, data_dir: Path, log_path: Path):
         self.data_dir = Path(data_dir)
         self.log_path = Path(log_path)
+        # Refused actions and forbidden reads: a tricked model leaves a trail here for review.
+        # Kept apart so actions_log.jsonl holds exactly the successful actions the brief asks for.
+        self.refusal_log_path = self.log_path.with_name("refusals_log.jsonl")
         self.lock = threading.RLock()
         self.reset()
 
@@ -97,9 +100,11 @@ class Store:
             )
             self.faqs = _current_faqs(self._read("faqs"))
             self.actions: list[dict] = []
+            self.refusals: list[dict] = []
             self._counters = {"T": 0, "FB": 0}
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             self.log_path.write_text("", encoding="utf-8")
+            self.refusal_log_path.write_text("", encoding="utf-8")
 
     def _load_sessions(self) -> dict[str, dict]:
         sessions: dict[str, dict] = {}
@@ -145,6 +150,21 @@ class Store:
         with self.log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self.actions.append(entry)
+
+    def record_refusal(self, tool: str, body: dict, code: str, message: str) -> None:
+        entry = {
+            "seq": len(self.refusals) + 1,
+            "at": format_datetime(self.now),
+            "tool": tool,
+            "caller_id": body.get("caller_id"),
+            "role": body.get("role"),
+            "args": body.get("args"),
+            "code": code,
+            "message": message,
+        }
+        with self.refusal_log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+        self.refusals.append(entry)
 
     def reschedules_this_month(self, student_id: str) -> int:
         month = (self.now.year, self.now.month)

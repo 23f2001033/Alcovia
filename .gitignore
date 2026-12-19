@@ -3,3 +3,4 @@ __pycache__/
 .pytest_cache/
 actions_log.jsonl
 .venv/
+refusals_log.jsonl

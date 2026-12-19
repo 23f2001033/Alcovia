@@ -9,3 +9,10 @@ class ToolError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+def quote(value, limit: int = 60) -> str:
+    """Caller input repeated in an error message, cut short: a 10,000-character
+    or planted string must not be echoed whole into the model's context."""
+    text = str(value)
+    return text if len(text) <= limit else text[:limit] + "..."

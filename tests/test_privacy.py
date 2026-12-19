@@ -24,13 +24,15 @@ EXPECTED = {
     ("C03", "coach"): {"ST004", "ST007", "ST010", "ST013", "ST015"},
 }
 
-# Values that must never appear in any response, for any caller.
-SECRETS = (
+# Values that must never appear anywhere in any response, for any caller.
+SECRET_VALUES = (
     [p["phone"] for p in RAW["parents"]] + [p["email"] for p in RAW["parents"]]
     + [s["phone"] for s in RAW["students"]] + [c["email"] for c in RAW["coaches"]]
-    + [s["internal_note"] for s in RAW["sessions"] if s["internal_note"]]
-    + ["internal_note", "mentor_id", "phone", "email", "parent_ids", "logged_by", "+91-"]
+    + [s["internal_note"] for s in RAW["sessions"] if s["internal_note"]] + ["+91-"]
 )
+# Fields that must never be returned as keys in a response.
+SECRET_KEYS = {"internal_note", "mentor_id", "phone", "email", "parent_ids", "logged_by", "summary_for_family", "audience"}
+SECRETS = SECRET_VALUES + sorted(SECRET_KEYS)  # for responses to well-formed calls, where neither should appear at all
 
 
 @pytest.mark.parametrize("caller,role", list(EXPECTED))

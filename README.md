@@ -1,12 +1,14 @@
 # Alcovia assistant tool layer
 
-The tools an AI assistant calls to answer teens, parents and coaches, with every rule enforced in code.
+![tests](https://github.com/23f2001033/Alcovia/actions/workflows/tests.yml/badge.svg)
+
+The tools an AI assistant calls to answer teens, parents and coaches, with every rule enforced in code. The threat model, with a test for each attack, is in [SECURITY.md](SECURITY.md); bugs met while building, with their causes, are in [JOURNAL.md](JOURNAL.md).
 
 ## Run
 
 ```bash
 pip install -r requirements.txt && python -m app      # http://127.0.0.1:8000
-python -m pytest                                      # 197 tests
+python -m pytest                                      # 258 tests
 ```
 Or: `docker build -t alcovia-tools . && docker run -p 8000:8000 alcovia-tools`. Starting the service also resets it. Run one process only, because state lives in memory.
 
@@ -18,7 +20,7 @@ Or: `docker build -t alcovia-tools . && docker run -p 8000:8000 alcovia-tools`. 
 | `app/access.py` | The only place that decides who may act for which student. A link counts only if both files agree |
 | `app/rules.py` | The reschedule policy |
 | `app/tools.py` | The 8 tools. Each schema is what `GET /tools` publishes *and* what the validator enforces |
-| `app/faq.py` | FAQ search |
+| `app/faq.py` | FAQ search: synonyms and rare-word weighting. It returns **nothing** unless an entry covers at least half of what is asked |
 
 Every call runs in this order: identity, arguments, record exists, access, rules, change, log. All checks finish before anything changes.
 
@@ -28,7 +30,7 @@ Error codes:
 - `invalid_request`: a bad argument or a broken rule; the message names which.
 - `needs_clarification`: the model must ask the user, for example which child, or what time.
 
-Every result is HTTP 200, because `ok` is the signal. Unknown arguments are rejected: silently ignoring one would answer a different question.
+Every result is HTTP 200, because `ok` is the signal. Unknown arguments are rejected: silently ignoring one would answer a different question. Caller input repeated in an error message is cut to 60 characters. Refused actions and every `forbidden` go to `refusals_log.jsonl`, so a tricked model leaves a trail; `actions_log.jsonl` holds only successes, as the brief asks.
 
 ## What I found in the data, and what I did
 
@@ -70,7 +72,10 @@ The policy comes from the newest FAQs (F016, F017).
 | `test_contract.py` | Alcovia's sample calls, format, reset |
 | `test_privacy.py` | Every caller against every student, a scan of every response for phones, emails and notes, the planted instruction, wrong roles |
 | `test_reads.py` | Each data problem above |
-| `test_faqs.py` | Right entry first, old policies gone, unrelated questions return nothing |
+| `test_faqs.py` | 52 questions worded differently from the FAQs (51 have the right entry first); 15 off-topic questions return nothing; old policies gone |
 | `test_actions.py` | Every reschedule refusal, checking that nothing changed and nothing was logged, plus boundaries and the monthly limit |
+| `test_sequences.py` | Multi-step conversations against the real server over HTTP, starting from `POST /reset` |
+| `test_fuzz.py` | 2,000 seeded hostile requests: no crash, no secret, no unlinked student, no unlogged change |
+| `test_concurrency.py` | Eight parallel requests for the last reschedule: exactly one wins, and without the lock several would |
 
-`JOURNAL.md` lists the bugs I hit while building, with their causes.
+Known miss: "what does the programme include" ranks F011 above F001, because "include" maps to nothing. A synonym that fits only that one sentence would misfire on others, so I left it.
